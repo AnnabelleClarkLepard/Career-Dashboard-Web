@@ -29,7 +29,20 @@ footer.append(makeButton('Save',()=>persist(j.id,{status:'saved'}),'action'),mak
 const note=elt('label','note-label','Personal notes');const input=elt('textarea','note-input');input.rows=2;input.placeholder='Add interview dates, contacts, or next steps (saved in this browser)';input.value=state.saved[j.id]?.notes||'';input.addEventListener('change',()=>persist(j.id,{notes:input.value}));note.append(input);article.append(note);list.append(article);}
 }
 function loadData(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Expected a report JSON object.');state.jobs=derive(raw);state.loaded=true;$('#data-status').textContent='Report: '+date(raw.generated_at)+(state.jobs.length?' · '+state.jobs.length+' roles loaded':' · No eligible roles');$('#coverage').textContent=raw.coverage_counts?Object.entries(raw.coverage_counts).map(([k,v])=>k+': '+v).join(' · '):'Coverage not included in report';render()}
-async function startup(){try{const response=await fetch('./report.json',{cache:'no-store'});if(!response.ok)throw Error('No published report');loadData(await response.json())}catch{$('#data-status').textContent='No public job data loaded. Import your private JSON report to begin.';$('#coverage').textContent='Your report and tracking history stay on this device.';render()}}
+let token='';
+async function startup(){
+ if(!token){$('#data-status').textContent='Connect to your private GitHub report to begin.';render();return;}
+ $('#data-status').textContent='Retrieving private report…';
+ try{
+ const response=await fetch('https://api.github.com/repos/AnnabelleClarkLepard/Career-Dashboard/contents/private-dashboard/latest-report.json',{headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github.raw+json'},cache:'no-store',redirect:'error'});
+ if(!response.ok)throw Error(response.status===404?'Report not found or token lacks access. Run the private monitor after merging the backend update.':'GitHub returned '+response.status);
+ loadData(await response.json());
+ }catch(e){$('#data-status').textContent='Private refresh failed: '+e.message;render();}
+}
+$('#connect').addEventListener('submit',e=>{e.preventDefault();token=$('#github-token').value.trim();$('#github-token').value='';startup()});
+$('#refresh').addEventListener('click',startup);
+$('#disconnect').addEventListener('click',()=>{token='';state.jobs=[];$('#coverage').textContent='';startup()});
+setInterval(()=>{if(token)startup()},300000);
 $('#search').addEventListener('input',e=>{state.query=e.target.value;render()});
 $('#view').addEventListener('change',e=>{state.filter=e.target.value;render()});
 $('#sort').addEventListener('change',e=>{state.sort=e.target.value;render()});
