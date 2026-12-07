@@ -29,19 +29,36 @@ footer.append(makeButton('Save',()=>persist(j.id,{status:'saved'}),'action'),mak
 const note=elt('label','note-label','Personal notes');const input=elt('textarea','note-input');input.rows=2;input.placeholder='Add interview dates, contacts, or next steps (saved in this browser)';input.value=state.saved[j.id]?.notes||'';input.addEventListener('change',()=>persist(j.id,{notes:input.value}));note.append(input);article.append(note);list.append(article);}
 }
 function loadData(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Expected a report JSON object.');state.jobs=derive(raw);state.loaded=true;$('#data-status').textContent='Report: '+date(raw.generated_at)+(state.jobs.length?' · '+state.jobs.length+' roles loaded':' · No eligible roles');$('#coverage').textContent=raw.coverage_counts?Object.entries(raw.coverage_counts).map(([k,v])=>k+': '+v).join(' · '):'Coverage not included in report';render()}
-let token='';
+const TOKEN_STORE='career-dashboard-web-token-v1';
+function rememberedToken(){try{return localStorage.getItem(TOKEN_STORE)||''}catch{return ''}}
+function forgetToken(){try{localStorage.removeItem(TOKEN_STORE)}catch{}}
+let token=rememberedToken(), generation=0, busy=false;
+$('#remember-device').checked=Boolean(token);
 async function startup(){
  if(!token){$('#data-status').textContent='Connect to your private GitHub report to begin.';render();return;}
+ if(busy)return;
+ const current=++generation, credential=token;
+ busy=true;
  $('#data-status').textContent='Retrieving private report…';
  try{
- const response=await fetch('https://api.github.com/repos/AnnabelleClarkLepard/Career-Dashboard/contents/private-dashboard/latest-report.json',{headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github.raw+json'},cache:'no-store',redirect:'error'});
- if(!response.ok)throw Error(response.status===404?'Report not found or token lacks access. Run the private monitor after merging the backend update.':'GitHub returned '+response.status);
- loadData(await response.json());
- }catch(e){$('#data-status').textContent='Private refresh failed: '+e.message;render();}
+ const response=await fetch('https://api.github.com/repos/AnnabelleClarkLepard/Career-Dashboard/contents/private-dashboard/latest-report.json',{headers:{Authorization:'Bearer '+credential,Accept:'application/vnd.github.raw+json'},cache:'no-store',redirect:'error'});
+ if(current!==generation)return;
+ if(response.status===401){forgetToken();token='';$('#remember-device').checked=false;throw Error('Token expired or invalid. Enter a new token.');}
+ if(!response.ok)throw Error(response.status===404?'Report not found or token lacks access. Check repository permissions.':'GitHub returned '+response.status);
+ const report=await response.json();
+ if(current!==generation)return;
+ loadData(report);
+ if($('#remember-device').checked){try{localStorage.setItem(TOKEN_STORE,credential)}catch{$('#data-status').textContent+=' · Browser storage unavailable; token not remembered.';}}
+ else forgetToken();
+ $('#data-status').textContent+=' · Synced '+new Date().toLocaleTimeString();
+ }catch(e){if(current===generation){$('#data-status').textContent='Private refresh failed: '+e.message;render();}}
+ finally{if(current===generation)busy=false;}
 }
-$('#connect').addEventListener('submit',e=>{e.preventDefault();token=$('#github-token').value.trim();$('#github-token').value='';startup()});
+$('#connect').addEventListener('submit',e=>{e.preventDefault();generation++;busy=false;forgetToken();token=$('#github-token').value.trim();$('#github-token').value='';startup()});
+$('#remember-device').addEventListener('change',()=>{if(!$('#remember-device').checked)forgetToken();else if(token)startup()});
 $('#refresh').addEventListener('click',startup);
-$('#disconnect').addEventListener('click',()=>{token='';state.jobs=[];$('#coverage').textContent='';startup()});
+$('#disconnect').addEventListener('click',()=>{generation++;busy=false;token='';forgetToken();$('#remember-device').checked=false;state.jobs=[];$('#coverage').textContent='';startup()});
+window.addEventListener('storage',e=>{if(e.key===TOKEN_STORE&&!e.newValue&&token){generation++;busy=false;token='';$('#remember-device').checked=false;state.jobs=[];$('#coverage').textContent='';startup()}});
 setInterval(()=>{if(token)startup()},300000);
 $('#search').addEventListener('input',e=>{state.query=e.target.value;render()});
 $('#view').addEventListener('change',e=>{state.filter=e.target.value;render()});
